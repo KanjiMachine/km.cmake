@@ -1,0 +1,115 @@
+#
+# @file   KM-DependencyProvider.cmake
+# @author KanjiMachine
+# @brief  Custom dependency provider.
+#
+# This file defines and registers a dependency provider that allows to integrate specific dependencies added via find_package() into the project itself.
+# For a dependency <dep>, if the CMake variable KM_DEPENDENCY_<dep>_PATH is defined, then <dep> will be integrated in the project's build system, making its
+# targets available to the build system; those targets are not built by default unless they are dependencies of the main project's targets.
+# To use this file, add its path to the CMake variable CMAKE_PROJECT_TOP_LEVEL_INCLUDES.
+
+# cmake_language(SET_DEPENDENCY_PROVIDER) requires 3.24.
+cmake_minimum_required(VERSION 3.24)
+
+# If the source files are version controlled with git, then we can check that the dependencies have the correct "version".
+find_package(Git QUIET)
+
+# Declare a dependency to a specific version of the dependent package's source.
+# Currently, the only supported value of TYPE is GIT_COMMIT.
+# If TYPE is GIT_COMMIT, then VERSION should contain the git commit's full hash for the dependent package; the dependency will not be loaded if the commit doesn't match.
+function(km_dependency NAME TYPE VERSION)
+	string(TOUPPER "${TYPE}" TYPE)
+	if(TYPE STREQUAL "GIT_COMMIT")
+		string(TOUPPER "${VERSION}" COMMIT_HASH)
+		set("_DEP_${NAME}_GIT_COMMIT" "${COMMIT_HASH}" PARENT_SCOPE)
+	else()
+		message(SEND_ERROR "km_dependency(): TYPE '${TYPE}' not supported; the dependency '${NAME}' will be ignored.")
+	endif()
+endfunction()
+
+# Check that the given commit hash matches the value written in the deps file for the given dependency.
+# The output var will be set to TRUE if matches, FALSE otherwise.
+# This is an internal function.
+function(km_check_dependency_commit_hash DEPENDENCY_NAME DEPENDENCY_COMMIT_HASH)
+	# Process the deps file if available.
+	include("${PROJECT_SOURCE_DIR}/${PROJECT_NAME}.deps" OPTIONAL)
+
+	if(DEFINED _DEP_${DEPENDENCY_NAME}_GIT_COMMIT)
+		# The dependency is listed in the deps file with a git commit. Verify that the commit hash matches.
+		string(TOUPPER "${DEPENDENCY_COMMIT_HASH}" COMMIT_HASH)
+		if (NOT _DEP_${DEPENDENCY_NAME}_GIT_COMMIT STREQUAL "${COMMIT_HASH}")
+			# Commit hash mismatch.
+			message(FATAL_ERROR "km_check_dependency_commit_hash(): Commit ${_DEP_${DEPENDENCY_NAME}_GIT_COMMIT} is required for dependency '${DEPENDENCY_NAME}', but HEAD points to ${COMMIT_HASH}. Please check out the correct commit in the dependency's workspace, then re-run CMake.'")
+		endif()
+	endif()
+endfunction()
+
+# Custom dependency provider.
+macro(km_provide_dependency METHOD PACKAGE_NAME)
+	# Only FIND_PACKAGE is supported.
+	if(NOT "${METHOD}" STREQUAL "FIND_PACKAGE")
+		message(FATAL_ERROR "km_provide_dependency() has been invoked with a method (${METHOD}) that is not FIND_PACKAGE. This is not supported.")
+	endif()
+
+	if(KM_DEPENDENCY_${PACKAGE_NAME}_SOURCE_PATH)
+		if(GIT_FOUND)
+			# Git is available.
+			# Check if the provided path points to a git working tree.
+			execute_process(
+				COMMAND
+					"${GIT_EXECUTABLE}"
+					rev-parse
+					--is-inside-work-tree
+				WORKING_DIRECTORY "${KM_DEPENDENCY_${PACKAGE_NAME}_SOURCE_PATH}"
+				RESULT_VARIABLE IS_GIT_DIRECTORY
+				OUTPUT_QUIET
+				ERROR_QUIET
+				COMMAND_ECHO NONE
+			)
+			if("${IS_GIT_DIRECTORY}" STREQUAL "0")
+				# The directory is a git workspace. Get the HEAD commit.
+				execute_process(
+					COMMAND
+					"${GIT_EXECUTABLE}"
+						rev-parse
+						HEAD
+					WORKING_DIRECTORY "${KM_DEPENDENCY_${PACKAGE_NAME}_SOURCE_PATH}"
+					OUTPUT_VARIABLE HEAD_COMMIT
+					ERROR_QUIET
+					COMMAND_ECHO NONE
+					OUTPUT_STRIP_TRAILING_WHITESPACE
+				)
+				if("${HEAD_COMMIT}" STREQUAL "")
+					# Failed to get HEAD commit.
+					message(FATAL_ERROR "km_provide_dependency(): Failed to get HEAD commit for git workspace '${KM_DEPENDENCY_${PACKAGE_NAME}_SOURCE_PATH}'.")
+				endif()
+				message(STATUS "HEAD of workspace for dependency '${PACKAGE_NAME}' points to commit ${HEAD_COMMIT}.")
+
+				# Check that the commit hash matches.
+				km_check_dependency_commit_hash("${PACKAGE_NAME}" "${HEAD_COMMIT}")
+			endif()
+		endif()
+
+		# Check if the package has been already integrated, to avoid including it twice.
+		get_property(PACKAGE_IMPORTED GLOBAL PROPERTY "KM_DEPENDENCY_${PACKAGE_NAME}")
+		if(NOT PACKAGE_IMPORTED)
+			set_property(GLOBAL PROPERTY "KM_DEPENDENCY_${PACKAGE_NAME}" ON)
+			# Integrate the package as part of this project. All the targets defined by the project won't be
+			# built by default unless they're an actual dependency of at least one target in the main project.
+			message(STATUS "Integrating external dependency '${PACKAGE_NAME}' into the current project.")
+			add_subdirectory("${KM_DEPENDENCY_${PACKAGE_NAME}_SOURCE_PATH}" "${CMAKE_BINARY_DIR}/Dependencies/${PACKAGE_NAME}" EXCLUDE_FROM_ALL)
+		endif()
+
+		# Mark the package as found for find_package().
+		set("${PACKAGE_NAME}_FOUND" TRUE)
+	else()
+		message(STATUS "Finding external dependency '${PACKAGE_NAME}'.")
+		# Fallback to default behaviour.
+	endif()
+endmacro()
+
+# Register the dependency provider.
+cmake_language(
+	SET_DEPENDENCY_PROVIDER km_provide_dependency
+	SUPPORTED_METHODS FIND_PACKAGE
+)
