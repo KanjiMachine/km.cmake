@@ -4,6 +4,8 @@
 # @brief  CMake definitions shared among multiple projects.
 #
 
+cmake_minimum_required(VERSION 3.23)
+
 # Ignore this file if included multiple times (e.g. from different sub-projects).
 include_guard()
 
@@ -56,7 +58,8 @@ else()
 		OPTION_INSTALL_DEPENDENCIES
 		OFF
 		CACHE INTERNAL
-		""
+		"Install dependencies together with the built targets. This is useful when deploying targets into environments where it's common practice to provide all of them in a single place (e.g. Windows or any other OS without a default package manager)."
+		FORCE # Needed, otherwise the value is not overridden if it was declared as non-internal before (e.g. if provided from the command line).
 	)
 endif()
 
@@ -137,9 +140,7 @@ function(km_install_target TARGET)
 
 	# If we've been included as external dependency, then create an alias target named after the export name.
 	# Dependent projects can still refer to the alias target even when not imported.
-	# In case this is not the main project, their name must differ. Obviously, this won't work if two different
-	# project have identical names, but it should be avoided in the first place.
-	if(NOT "${PROJECT_NAME}" STREQUAL "${CMAKE_PROJECT_NAME}")
+	if(NOT PROJECT_IS_TOP_LEVEL)
 		# Get the full export name for TARGET, including the namespace.
 		get_target_property(EXPORT_NAME "${TARGET}" EXPORT_NAME)
 		if(NOT EXPORT_NAME)
