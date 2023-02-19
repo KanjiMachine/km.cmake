@@ -20,7 +20,7 @@ find_package(Git QUIET)
 function(km_dependency NAME TYPE VERSION)
 	string(TOUPPER "${TYPE}" TYPE)
 	if(TYPE STREQUAL "GIT_COMMIT")
-		string(TOUPPER "${VERSION}" COMMIT_HASH)
+		string(TOLOWER "${VERSION}" COMMIT_HASH)
 		set("_DEP_${NAME}_GIT_COMMIT" "${COMMIT_HASH}" PARENT_SCOPE)
 	else()
 		message(SEND_ERROR "km_dependency(): TYPE '${TYPE}' not supported; the dependency '${NAME}' will be ignored.")
@@ -36,7 +36,7 @@ function(km_check_dependency_commit_hash DEPENDENCY_NAME DEPENDENCY_COMMIT_HASH)
 
 	if(DEFINED _DEP_${DEPENDENCY_NAME}_GIT_COMMIT)
 		# The dependency is listed in the deps file with a git commit. Verify that the commit hash matches.
-		string(TOUPPER "${DEPENDENCY_COMMIT_HASH}" COMMIT_HASH)
+		string(TOLOWER "${DEPENDENCY_COMMIT_HASH}" COMMIT_HASH)
 		if (NOT _DEP_${DEPENDENCY_NAME}_GIT_COMMIT STREQUAL "${COMMIT_HASH}")
 			# Commit hash mismatch.
 			message(FATAL_ERROR "km_check_dependency_commit_hash(): Commit ${_DEP_${DEPENDENCY_NAME}_GIT_COMMIT} is required for dependency '${DEPENDENCY_NAME}', but HEAD points to ${COMMIT_HASH}. Please check out the correct commit in the dependency's workspace, then re-run CMake.'")
