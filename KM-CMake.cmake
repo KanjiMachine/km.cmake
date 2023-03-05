@@ -7,7 +7,11 @@
 cmake_minimum_required(VERSION 3.23)
 
 # Ignore this file if included multiple times (e.g. from different sub-projects).
-include_guard()
+get_property(KM_CMAKE_INCLUDED GLOBAL PROPERTY KM_CMAKE_INCLUDED SET)
+if(KM_CMAKE_INCLUDED)
+	return()
+endif()
+set_property(GLOBAL PROPERTY KM_CMAKE_INCLUDED TRUE)
 
 # Declare a custom target that collects all the CMake scripts provided by this repo.
 add_custom_target(km_cmake)
