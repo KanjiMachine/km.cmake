@@ -1,5 +1,5 @@
 #
-# @file   KM-Toolchains/Cygwin/x86_64-Windows/MinGW-w64.cmake
+# @file   km-toolchains/Cygwin/x86_64-Windows/MinGW-w64.cmake
 # @author KanjiMachine
 # @brief  Toolchain file for cross-compiling Cygwin -> Windows [x86_64] with MinGW-w64.
 #

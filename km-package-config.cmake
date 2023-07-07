@@ -1,4 +1,4 @@
-# Package config file.
+# Package config file generated from 'km-package-config.cmake'.
 @PACKAGE_INIT@
 
 set(INCLUDED_COMPONENTS "")

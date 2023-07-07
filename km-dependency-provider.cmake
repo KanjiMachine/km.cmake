@@ -1,5 +1,5 @@
 #
-# @file   KM-DependencyProvider.cmake
+# @file   km-dependency-provider.cmake
 # @author KanjiMachine
 # @brief  Custom dependency provider.
 #

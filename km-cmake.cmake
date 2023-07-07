@@ -1,5 +1,5 @@
 #
-# @file   KM-CMake.cmake
+# @file   km-cmake.cmake
 # @author KanjiMachine
 # @brief  CMake definitions shared among multiple projects.
 #
@@ -17,17 +17,17 @@ set_property(GLOBAL PROPERTY KM_CMAKE_INCLUDED TRUE)
 add_custom_target(km_cmake)
 set_target_properties(
 	km_cmake PROPERTIES
-	PROJECT_LABEL "CMake Scripts"
-	FOLDER "KM"
+	PROJECT_LABEL "CMake scripts"
+	FOLDER "km"
 )
 set(
 	KM_CMAKE_SOURCES
-	"KM-CMake.cmake"
-	"KM-DependencyProvider.cmake"
-	"KM-PackageConfig.cmake"
+	"km-cmake.cmake"
+	"km-dependency-provider.cmake"
+	"km-package-config.cmake"
 )
 # Toolchain files are listed in its own directory.
-include("${CMAKE_CURRENT_LIST_DIR}/KM-Toolchains/List.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/km-toolchains/list.cmake")
 list(TRANSFORM KM_CMAKE_SOURCES PREPEND "${CMAKE_CURRENT_LIST_DIR}/")
 target_sources(
 	km_cmake
@@ -139,7 +139,7 @@ function(km_install_target TARGET)
 	export(
 		EXPORT "${PROJECT_NAME}.${MODULE_NAME}"
 		NAMESPACE "${KM_EXPORT_NAMESPACE}"
-		FILE "${CMAKE_BINARY_DIR}/Export/${PROJECT_NAME}.${MODULE_NAME}-config.cmake"
+		FILE "${CMAKE_BINARY_DIR}/export/${PROJECT_NAME}.${MODULE_NAME}-config.cmake"
 	)
 
 	# If we've been included as external dependency, then create an alias target named after the export name.
@@ -217,14 +217,14 @@ function(km_generate_package_config)
 	# Generate the package config file in the build tree.
 	# This file can be used for both build and install tree.
 	configure_package_config_file(
-		"${CMAKE_CURRENT_FUNCTION_LIST_DIR}/KM-PackageConfig.cmake"
-		"${CMAKE_BINARY_DIR}/Export/${PROJECT_NAME}-config.cmake"
+		"${CMAKE_CURRENT_FUNCTION_LIST_DIR}/km-package-config.cmake"
+		"${CMAKE_BINARY_DIR}/export/${PROJECT_NAME}-config.cmake"
 		INSTALL_DESTINATION "${KM_CMAKE_INSTALL_PREFIX}"
 	)
 	# Create an install rule for the package config file.
 	install(
 		FILES
-			"${CMAKE_BINARY_DIR}/Export/${PROJECT_NAME}-config.cmake"
+			"${CMAKE_BINARY_DIR}/export/${PROJECT_NAME}-config.cmake"
 		DESTINATION "${KM_CMAKE_INSTALL_PREFIX}"
 	)
 endfunction()
