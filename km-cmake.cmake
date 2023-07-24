@@ -7,11 +7,27 @@
 cmake_minimum_required(VERSION 3.23)
 
 # Ignore this file if included multiple times (e.g. from different sub-projects).
-get_property(KM_CMAKE_INCLUDED GLOBAL PROPERTY KM_CMAKE_INCLUDED SET)
-if(KM_CMAKE_INCLUDED)
+get_property(_KM_CMAKE_VERSION GLOBAL PROPERTY KM_CMAKE_VERSION)
+if(_KM_CMAKE_VERSION)
 	return()
 endif()
-set_property(GLOBAL PROPERTY KM_CMAKE_INCLUDED TRUE)
+# Set the version of this km-cmake module.
+# The format is <major>[.<minor>[.<patch>]].
+# <major>
+#   Major version number; changes to this module that break backward compatibility must bump this number by 1 and reset the <minor> and <patch> to 0.
+# <minor>
+#   Minor version number; changes to this module that introduce new features without breaking backward compatibility must bump this number by 1 and reset <patch> to 0.
+#   If it's 0 and <patch> has been omitted, the it can be omitted.
+# <patch>
+#   Patch version number; changes to this module that only fix issues in a backward-compatible way without introducing new features must bump this number by 1.
+#   If it's 0 then it can be omitted.
+set(_KM_CMAKE_VERSION 1)
+set_property(GLOBAL PROPERTY KM_CMAKE_VERSION "${_KM_CMAKE_VERSION}")
+message(DEBUG "Using km-cmake version ${_KM_CMAKE_VERSION}.")
+unset(_KM_CMAKE_VERSION)
+
+# Additional debug info that should be printed only once.
+message(DEBUG "Target system is '${CMAKE_SYSTEM_NAME}'.")
 
 # Declare a custom target that collects all the CMake scripts provided by this repo.
 add_custom_target(km_cmake)
@@ -24,7 +40,9 @@ set(
 	KM_CMAKE_SOURCES
 	"km-cmake.cmake"
 	"km-dependency-provider.cmake"
-	"km-package-config.cmake"
+	"km-package-config-components-only.cmake"
+	"km-package-config-core-only.cmake"
+	"km-package-config-full.cmake"
 )
 # Toolchain files are listed in its own directory.
 include("${CMAKE_CURRENT_LIST_DIR}/km-toolchains/list.cmake")
@@ -34,6 +52,7 @@ target_sources(
 	PRIVATE
 	${KM_CMAKE_SOURCES}
 )
+
 # Create IDE filters for source files, based on their path.
 source_group(
 	TREE "${CMAKE_CURRENT_LIST_DIR}"
@@ -46,6 +65,19 @@ unset(KM_CMAKE_SOURCES)
 include(GNUInstallDirs)
 # Helpers for package config generation.
 include(CMakePackageConfigHelpers)
+
+# Sensible defaults for CMAKE_*_OUTPUT_DIRECTORY.
+# By placing all the target outputs in a common directory, it makes things easier when debugging the projects from the IDE because all the built dependencies are in a common place (no need to set PATH for them).
+set(_DEFAULT_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/$<CONFIG>")
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${_DEFAULT_OUTPUT_DIRECTORY}" CACHE PATH "Default output path for target archive artifacts. Per-config output path can be specified using $<CONFIG>.")
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${_DEFAULT_OUTPUT_DIRECTORY}" CACHE PATH "Default output path for target library artifacts. Per-config output path can be specified using $<CONFIG>.")
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${_DEFAULT_OUTPUT_DIRECTORY}" CACHE PATH "Default output path for target runtime artifacts. Per-config output path can be specified using $<CONFIG>.")
+set(CMAKE_PDB_OUTPUT_DIRECTORY "${_DEFAULT_OUTPUT_DIRECTORY}" CACHE PATH "Default output path for target PDB artifacts. Per-config output path can be specified using $<CONFIG>.")
+unset(_DEFAULT_OUTPUT_DIRECTORY)
+
+# Add a postfix to DEBUG builds by default.
+# It allows to install both DEBUG and RELEASE artifacts (the typical configurations) on the same location.
+set(CMAKE_DEBUG_POSTFIX "-d" CACHE STRING "Default postfix for target artifacts produced in DEBUG configuration.")
 
 # Some systems (e.g. Cygwin) don't support RUNTIME_DEPENDENCY_SET in the install() command, so we need to leave that out.
 # This is also true if we're cross-compiling from a system that doesn't support it (e.g. Cygwin -> Windows).
@@ -67,11 +99,37 @@ else()
 	)
 endif()
 
+# Check that the version of km-cmake is compatible with the requirements of the including list file.
+# Any successful inclusion of km-cmake must define this function; if you want a more meaningful error message then you can test the correct inclusion of the module like this:
+#
+#   include(km-cmake OPTIONAL)
+#   if(NOT COMMAND km_cmake_check_version)
+#     message(FATAL_ERROR "Failed to include km-cmake.")
+#   endif()
+#   km_cmake_check_version(<your-desired-version>)
+#
+# Full synopsis: km_cmake_check_version(<version>)
+#
+# <version>
+#   The version that the including list file requires. If the version of this km-cmake module is not compatible, then a fatal error occurs.
+#
+function(km_cmake_check_version VERSION)
+	get_property(_KM_CMAKE_VERSION GLOBAL PROPERTY KM_CMAKE_VERSION)
+	if(_KM_CMAKE_VERSION VERSION_LESS VERSION)
+		message(FATAL_ERROR "The list file requires km-cmake version ${VERSION}, but the included module is version ${_KM_CMAKE_VERSION} which is older than the requested one. Please either use an older version of km-cmake or upgrade your list file to use the more recent version.")
+	endif()
+	# Major version must match, as it breaks backward compatibility.
+	string(REGEX MATCH "^[^.]+" _KM_CMAKE_VERSION_MAJOR "${_KM_CMAKE_VERSION}")
+	string(REGEX MATCH "^[^.]+" _VERSION_MAJOR "${VERSION}")
+	if(NOT _KM_CMAKE_VERSION_MAJOR EQUAL _VERSION_MAJOR)
+		message(FATAL_ERROR "The list file requires km-cmake version ${VERSION}, but the included module is version ${_KM_CMAKE_VERSION} which is not compatible due to different major version. Please either use an older version of km-cmake or upgrade your list file to use the more recent version.")
+	endif()
+endfunction()
+
 # Handy function that defines the API macro for a library target according to the library type and target system.
 function(km_define_api_macro TARGET MACRO_NAME)
 	get_target_property(LIBRARY_TYPE "${TARGET}" TYPE)
 	message(DEBUG "Target '${TARGET}' is of type '${LIBRARY_TYPE}'.")
-	message(DEBUG "Target system is '${CMAKE_SYSTEM_NAME}'.")
 
 	if(LIBRARY_TYPE STREQUAL "STATIC_LIBRARY")
 		# Static library.
@@ -90,84 +148,64 @@ function(km_define_api_macro TARGET MACRO_NAME)
 	message(STATUS "API macro '${MACRO_NAME}' configured for target '${TARGET}' as ${EXPORT_TYPE}.")
 endfunction()
 
-# Handy function for installing targets and their associated export files.
-# The namespace for exported targets can be customized with KM_EXPORT_NAMESPACE.
-# The path where the package file will be installed can be customized with KM_CMAKE_INSTALL_PREFIX.
-# If OPTION_INSTALL_DEPENDENCIES is ON, then an additional install rule is created for installing runtime
-# dependencies of TARGET. This is useful for platform where it's common practice to deploy programs
-# together with their dependencies, like Windows.
+# Install and optionally export a target either as a core target (always imported) or as part of a specific package component.
+#
+# This function is a wrapper around the install(TARGETS) command that takes care of installing and eventually exporting the target using some predefined rules, as well as installing its run-time dependencies (if enabled and supported by the platform).
+#
+# Full synopsis: km_install_target(<target> [EXPORT_NAME <export-name> [COMPONENT <component-name>]])
+#
+# <target>
+#   The target to generate install rules for.
+#
+# EXPORT_NAME <export-name>
+#   If this optional argument is specified, then the target will be also exported, and <export-name> will be the name of the generated imported target.
+#   The target's EXPORT_NAME property will be set to this value.
+#   An alias target named <export-name> will be defined; it allows depending targets to reference the installed target through its export name, regardless of whether it was built or imported.
+#   Note: km_install_target() is not sufficient alone in order to import the installed target from external projects; calling km_generate_package_config() in the project's list file is required in order to generate and install the config files.
+#
+# COMPONENT <component-name>
+#   If this optional argument is specified together with EXPORT_NAME, then the target will be exported as part of the component <component-name> instead of being a core target.
+#   In order for external projects to use this target, they must specify the component in the find_package() call for this project; on the other side, core targets are always available when the package is included via find_package().
+#
 function(km_install_target TARGET)
-	# Get a proper sub-module name.
-	# Try with the following, in order: export name, project label, target name.
-	get_target_property(MODULE_NAME "${TARGET}" EXPORT_NAME)
-	if(NOT MODULE_NAME)
-		get_target_property(MODULE_NAME "${TARGET}" PROJECT_LABEL)
-		if(NOT MODULE_NAME)
-			set(MODULE_NAME "${TARGET}")
-		endif()
+
+	set(OPTIONS)
+	set(ONE_VALUE_ARGS EXPORT_NAME COMPONENT)
+	set(MULTI_VALUE_ARG)
+	cmake_parse_arguments(PARAM "${OPTIONS}" "${ONE_VALUE_ARGS}" "${MULTI_VALUE_ARGS}" ${ARGN})
+	if(PARAM_UNPARSED_ARGUMENTS OR PARAM_KEYWORDS_MISSING_VALUES)
+		message(FATAL_ERROR "km_install_target(): Invalid arguments.")
 	endif()
 
-	if(OPTION_INSTALL_DEPENDENCIES)
-		set(RUNTIME_DEPENDENCY_SET_ARGS RUNTIME_DEPENDENCY_SET "${PROJECT_NAME}.${MODULE_NAME}")
-	endif()
+	if(PARAM_EXPORT_NAME)
+		# Install and export the target.
+		set_property(
+			TARGET "${TARGET}"
+			PROPERTY EXPORT_NAME "${PARAM_EXPORT_NAME}"
+		)
 
-	# Install the target.
-	install(
-		TARGETS "${TARGET}"
-		EXPORT "${PROJECT_NAME}.${MODULE_NAME}"
-		${RUNTIME_DEPENDENCY_SET_ARGS}
-		ARCHIVE
-			COMPONENT "Development"
-		LIBRARY
-			COMPONENT "Runtime"
-		RUNTIME
-			COMPONENT "Runtime"
-		FILE_SET HEADERS
-			COMPONENT "Development"
-	)
-
-	# Install the export file for this module.
-	message(STATUS "Config file exported for '${TARGET}' as '${PROJECT_NAME}.${MODULE_NAME}-config.cmake'.")
-	install(
-		EXPORT "${PROJECT_NAME}.${MODULE_NAME}"
-		DESTINATION "${KM_CMAKE_INSTALL_PREFIX}"
-		NAMESPACE "${KM_EXPORT_NAMESPACE}"
-		FILE "${PROJECT_NAME}.${MODULE_NAME}-config.cmake"
-	)
-
-	# Generate the build-tree-specific export file for this module.
-	export(
-		EXPORT "${PROJECT_NAME}.${MODULE_NAME}"
-		NAMESPACE "${KM_EXPORT_NAMESPACE}"
-		FILE "${CMAKE_BINARY_DIR}/export/${PROJECT_NAME}.${MODULE_NAME}-config.cmake"
-	)
-
-	# If we've been included as external dependency, then create an alias target named after the export name.
-	# Dependent projects can still refer to the alias target even when not imported.
-	if(NOT PROJECT_IS_TOP_LEVEL)
-		# Get the full export name for TARGET, including the namespace.
-		get_target_property(EXPORT_NAME "${TARGET}" EXPORT_NAME)
-		if(NOT EXPORT_NAME)
-			set(EXPORT_NAME "${TARGET}")
-		endif()
-		set(EXPORT_NAME "${KM_EXPORT_NAMESPACE}${EXPORT_NAME}")
-		message(STATUS "Exporting alias target '${EXPORT_NAME}' that points to build target '${TARGET}'.")
-
-		get_target_property(TARGET_TYPE "${TARGET}" TYPE)
-		if(TARGET_TYPE STREQUAL "EXECUTABLE")
-			# Create an executable alias.
-			add_executable("${EXPORT_NAME}" ALIAS "${TARGET}")
+		if(PARAM_COMPONENT)
+			# Export as component target.
+			set(_EXPORT_NAME "${PROJECT_NAME}-component-${PARAM_COMPONENT}")
+			set(_EXPORT_MESSAGE_WHERE "target within the component '${PARAM_COMPONENT}'")
 		else()
-			# Create a library alias.
-			add_library("${EXPORT_NAME}" ALIAS "${TARGET}")
+			# Export as core target.
+			set(_EXPORT_NAME "${PROJECT_NAME}-core")
+			set(_EXPORT_MESSAGE_WHERE "core target")
 		endif()
+
+		set(_EXPORT_ARGS EXPORT "${_EXPORT_NAME}")
+		set(_EXPORT_MESSAGE " and exported as '${PARAM_EXPORT_NAME}', a ${_EXPORT_MESSAGE_WHERE}")
+	else()
+		# Install the target, but don't export it.
+		set(_EXPORT_ARGS "")
+		set(_EXPORT_MESSAGE ", but it won't be exported")
 	endif()
 
-	# Install runtime dependencies.
 	if(OPTION_INSTALL_DEPENDENCIES)
-		message(STATUS "Run-time dependencies for '${TARGET}' will be installed together with the target.")
+		# Install runtime dependencies as well.
 		if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
-			# As of CMake 3.21, the command install(RUNTIME_DEPENDENCY_SET) doesn't stop the dependency
+			# As of CMake 3.21, the command install(RUNTIME_DEPENDENCIES) doesn't stop the dependency
 			# resolution process when reaching system libraries and also fails to resolve special
 			# dependencies called API sets. API sets are special identifiers that are resolved by the
 			# library loader at runtime (they aren't actual files, so that's why the resolution process
@@ -198,35 +236,188 @@ function(km_install_target TARGET)
 			)
 		endif()
 
+		set(_RUNTIME_DEPENDENCIES_ARGS RUNTIME_DEPENDENCIES ${PER_TARGET_ENVIRONMENT_PARAMS})
+		set(_RUNTIME_DEPENDENCIES_MESSAGE " with its run-time dependencies")
+	else()
+		set(_RUNTIME_DEPENDENCIES_ARGS "")
+		set(_RUNTIME_DEPENDENCIES_MESSAGE "")
+	endif()
+
+	install(
+		TARGETS "${TARGET}"
+		${_EXPORT_ARGS}
+		${_RUNTIME_DEPENDENCIES_ARGS}
+		ARCHIVE
+			COMPONENT "Development"
+		LIBRARY
+			COMPONENT "Runtime"
+		RUNTIME
+			COMPONENT "Runtime"
+		FILE_SET HEADERS
+			COMPONENT "Development"
+	)
+
+	# PDB files are not installed by install(TARGETS), so we issue a separate command for that.
+	get_property(
+		_TYPE
+		TARGET "${TARGET}"
+		PROPERTY TYPE
+	)
+	set(_TYPES_WITH_PDB EXECUTABLE SHARED_LIBRARY MODULE_LIBRARY)
+	if(_TYPE IN_LIST _TYPES_WITH_PDB)
 		install(
-			RUNTIME_DEPENDENCY_SET "${PROJECT_NAME}.${MODULE_NAME}"
-			${PER_TARGET_ENVIRONMENT_PARAMS}
-			LIBRARY
-				COMPONENT "Runtime"
-			RUNTIME
-				COMPONENT "Runtime"
+			FILES "$<TARGET_PDB_FILE:${TARGET}>"
+			DESTINATION "${CMAKE_INSTALL_BINDIR}"
+			COMPONENT "Runtime"
+			OPTIONAL
 		)
 	endif()
+	unset(_TYPES_WITH_PDB)
+	unset(_TYPE)
+
+	if(PARAM_EXPORT_NAME)
+		# Generate an alias target for the export name.
+		get_target_property(_TARGET_TYPE "${TARGET}" TYPE)
+		if(_TARGET_TYPE STREQUAL "EXECUTABLE")
+			# Create an executable alias.
+			add_executable("${PARAM_EXPORT_NAME}" ALIAS "${TARGET}")
+		else()
+			# Create a library alias.
+			add_library("${PARAM_EXPORT_NAME}" ALIAS "${TARGET}")
+		endif()
+
+		# Mark the component or the core as exported (for km_install_package_config()).
+		if(PARAM_COMPONENT)
+			get_property(
+				_COMPONENTS
+				DIRECTORY "${PROJECT_SOURCE_DIR}"
+				PROPERTY KM_EXPORT_COMPONENTS
+			)
+			if(NOT PARAM_COMPONENT IN_LIST _COMPONENTS)
+				set_property(
+					DIRECTORY "${PROJECT_SOURCE_DIR}"
+					APPEND PROPERTY KM_EXPORT_COMPONENTS "${PARAM_COMPONENT}"
+				)
+			endif()
+		else()
+			set_property(
+				DIRECTORY "${PROJECT_SOURCE_DIR}"
+				PROPERTY KM_EXPORT_CORE TRUE
+			)
+		endif()
+	endif()
+
+	message(STATUS "Target '${TARGET}' will be installed${_RUNTIME_DEPENDENCIES_MESSAGE}${_EXPORT_MESSAGE}.")
+
 endfunction()
 
-# This function generates the package config file for the current project and adds a rule
-# to install such file. The following variables are used by the function:
-# - PROJECT_NAME: The package name.
-# - KM_CMAKE_INSTALL_PREFIX: Where the generated package config file will be installed.
+# Generate the package config files for the current project.
+#
+# It generates a package-level config file, a core config file that collects all the core targets and a config file for each component that includes all the targets exported as part of the component.
+# More files might be generated according to the documentation of install(EXPORT).
+# The generated config files will include the targets of this project that have been installed and exported (via km_install_target()) BEFORE this function is called.
+# Each generated config file comes in 2 flavors: install-tree and build-tree.
+# Install-tree config files are used to import the project package from the install tree. Rules for installing those files in the correct destination will be generated.
+# Build-tree config are similar to install-tree config files, but they specifically for the current build tree. Those files are generated inside an "export" subdirectory under the root binary tree and won't be installed.
+#
+# By default, the package name will be the same as the project's name; it's possible to customize the name of the generated package with the following CMake variables (either normal or cache variables):
+#
+#   KM_PACKAGE_CONFIG_SUFFIX
+#     If defined (may be empty), then append the specified suffix to the project name and use that as package name. The suffix is applied to every project.
+#
+#   KM_PACKAGE_CONFIG_SUFFIX_<project>
+#     Same as KM_PACKAGE_CONFIG_SUFFIX, but the suffix is applied only to the project named <project>. This variable takes precedence over KM_PACKAGE_CONFIG_SUFFIX.
+#
+# Full synopsis: km_generate_package_config()
+#
 function(km_generate_package_config)
-	# Generate the package config file in the build tree.
-	# This file can be used for both build and install tree.
-	configure_package_config_file(
-		"${CMAKE_CURRENT_FUNCTION_LIST_DIR}/km-package-config.cmake"
-		"${CMAKE_BINARY_DIR}/export/${PROJECT_NAME}-config.cmake"
-		INSTALL_DESTINATION "${KM_CMAKE_INSTALL_PREFIX}"
+
+	# Determine the package name.
+	set(_PACKAGE_NAME "${PROJECT_NAME}")
+	if(DEFINED KM_PACKAGE_CONFIG_SUFFIX_${PROJECT_NAME})
+		# Append project-specific suffix.
+		set(_PACKAGE_NAME "${_PACKAGE_NAME}${KM_PACKAGE_CONFIG_SUFFIX_${PROJECT_NAME}}")
+	elseif(DEFINED KM_PACKAGE_CONFIG_SUFFIX)
+		# Append generic suffix.
+		set(_PACKAGE_NAME "${_PACKAGE_NAME}${KM_PACKAGE_CONFIG_SUFFIX}")
+	endif()
+
+	# Determine how to generate the package config file.
+	get_property(
+		_EXPORT_CORE
+		DIRECTORY "${PROJECT_SOURCE_DIR}"
+		PROPERTY KM_EXPORT_CORE
 	)
-	# Create an install rule for the package config file.
+	get_property(
+		_EXPORT_COMPONENTS
+		DIRECTORY "${PROJECT_SOURCE_DIR}"
+		PROPERTY KM_EXPORT_COMPONENTS
+	)
+	if(_EXPORT_CORE AND _EXPORT_COMPONENTS)
+		set(_PACKAGE_CONFIG_PROTOTYPE_SUFFIX "full")
+		message(STATUS "Exporting core and component targets for project '${PROJECT_NAME}' as package '${_PACKAGE_NAME}'.")
+	elseif(_EXPORT_CORE)
+		set(_PACKAGE_CONFIG_PROTOTYPE_SUFFIX "core-only")
+		message(STATUS "Exporting core targets for project '${PROJECT_NAME}' as package '${_PACKAGE_NAME}'.")
+	elseif(_EXPORT_COMPONENTS)
+		set(_PACKAGE_CONFIG_PROTOTYPE_SUFFIX "components-only")
+		message(STATUS "Exporting component targets for project '${PROJECT_NAME}' as package '${_PACKAGE_NAME}'.")
+	else()
+		# Nothing to export. Stop here.
+		message(STATUS "Nothing to export for project '${PROJECT_NAME}'.")
+		return()
+	endif()
+
+	set(_INSTALL_TREE_DESTINATION "lib/cmake/${_PACKAGE_NAME}")
+	set(_BUILD_TREE_DESTINATION "${CMAKE_BINARY_DIR}/export")
+
+	# Generate install-tree and build-tree package config files.
+	configure_package_config_file(
+		"${CMAKE_CURRENT_FUNCTION_LIST_DIR}/km-package-config-${_PACKAGE_CONFIG_PROTOTYPE_SUFFIX}.cmake"
+		"${PROJECT_BINARY_DIR}/${_PACKAGE_NAME}-config.cmake"
+		INSTALL_DESTINATION "${_INSTALL_TREE_DESTINATION}"
+		NO_SET_AND_CHECK_MACRO
+	)
+	configure_package_config_file(
+		"${CMAKE_CURRENT_FUNCTION_LIST_DIR}/km-package-config-${_PACKAGE_CONFIG_PROTOTYPE_SUFFIX}.cmake"
+		"${_BUILD_TREE_DESTINATION}/${_PACKAGE_NAME}-config.cmake"
+		INSTALL_DESTINATION "${_BUILD_TREE_DESTINATION}"
+		NO_SET_AND_CHECK_MACRO
+	)
+
+	# Create an install rule for the install-tree package config file.
 	install(
 		FILES
-			"${CMAKE_BINARY_DIR}/export/${PROJECT_NAME}-config.cmake"
-		DESTINATION "${KM_CMAKE_INSTALL_PREFIX}"
+			"${PROJECT_BINARY_DIR}/${_PACKAGE_NAME}-config.cmake"
+		DESTINATION "${_INSTALL_TREE_DESTINATION}"
 	)
+
+	if (_EXPORT_CORE)
+		# Generate install-tree and build-tree config files to import the core targets.
+		install(
+			EXPORT "${PROJECT_NAME}-core"
+			DESTINATION "${_INSTALL_TREE_DESTINATION}"
+			FILE "${_PACKAGE_NAME}-core.cmake"
+		)
+		export(
+			EXPORT "${PROJECT_NAME}-core"
+			FILE "${_BUILD_TREE_DESTINATION}/${_PACKAGE_NAME}-core.cmake"
+		)
+	endif()
+
+	foreach(_COMPONENT IN LISTS _EXPORT_COMPONENTS)
+		# Generate install-tree and build-tree config files to import the component targets.
+		install(
+			EXPORT "${PROJECT_NAME}-component-${_COMPONENT}"
+			DESTINATION "${_INSTALL_TREE_DESTINATION}"
+			FILE "${_PACKAGE_NAME}-component-${_COMPONENT}.cmake"
+		)
+		export(
+			EXPORT "${PROJECT_NAME}-component-${_COMPONENT}"
+			FILE "${_BUILD_TREE_DESTINATION}/${_PACKAGE_NAME}-component-${_COMPONENT}.cmake"
+		)
+	endforeach()
+
 endfunction()
 
 # This function helps deploying Qt libraries used by TARGET. This function is specifically for Qt 5.

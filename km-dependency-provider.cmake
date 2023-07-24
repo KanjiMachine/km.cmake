@@ -97,11 +97,51 @@ macro(km_provide_dependency METHOD PACKAGE_NAME)
 			# Integrate the package as part of this project. All the targets defined by the project won't be
 			# built by default unless they're an actual dependency of at least one target in the main project.
 			message(STATUS "Integrating external dependency '${PACKAGE_NAME}' into the current project.")
-			add_subdirectory("${KM_DEPENDENCY_${PACKAGE_NAME}_SOURCE_PATH}" "${CMAKE_BINARY_DIR}/Dependencies/${PACKAGE_NAME}" EXCLUDE_FROM_ALL)
+			add_subdirectory("${KM_DEPENDENCY_${PACKAGE_NAME}_SOURCE_PATH}" "${CMAKE_BINARY_DIR}/dependencies/${PACKAGE_NAME}" EXCLUDE_FROM_ALL)
 		endif()
 
 		# Mark the package as found for find_package().
+		# The components check might set it to FALSE later.
 		set("${PACKAGE_NAME}_FOUND" TRUE)
+
+		set(_OPTIONS REQUIRED)
+		set(_ONE_VALUE_ARGS "")
+		set(_MULTI_VALUE_ARGS COMPONENTS OPTIONAL_COMPONENTS)
+		cmake_parse_arguments(PARAM "${_OPTIONS}" "${_ONE_VALUE_ARGS}" "${_MULTI_VALUE_ARGS}" ${ARGN})
+		unset(_MULTI_VALUE_ARGS)
+		unset(_ONE_VALUE_ARGS)
+		unset(_OPTIONS)
+
+		get_property(
+			_EXPORT_COMPONENTS
+			DIRECTORY "${KM_DEPENDENCY_${PACKAGE_NAME}_SOURCE_PATH}"
+			PROPERTY KM_EXPORT_COMPONENTS
+		)
+		# Check required components.
+		foreach(_COMPONENT IN LISTS PARAM_COMPONENTS)
+			if(_COMPONENT IN_LIST _EXPORT_COMPONENTS)
+				set("${PACKAGE_NAME}_${_COMPONENT}_FOUND" TRUE)
+			else()
+				# Component not found.
+				set("${PACKAGE_NAME}_${_COMPONENT}_FOUND" FALSE)
+				set("${PACKAGE_NAME}_FOUND" FALSE)
+				if(PARAM_REQUIRED)
+					message(FATAL_ERROR "Project '${PROJECT_NAME}' requires component '${_COMPONENT}' from package '${PACKAGE_NAME}'. The package has been integrated into the depending project, but the required component hasn't been exported. Make sure that the project '${PACKAGE_NAME}' has been configured correctly.")
+				else()
+					message(AUTHOR_WARNING "Project '${PROJECT_NAME}' requested component '${_COMPONENT}' from package '${PACKAGE_NAME}'. The package has been integrated into the depending project, but the requested component hasn't been exported. Make sure that the project '${PACKAGE_NAME}' has been configured correctly.")
+				endif()
+			endif()
+		endforeach()
+		# Check optional components.
+		foreach(_COMPONENT IN LISTS PARAM_OPTIONAL_COMPONENTS)
+			if(_COMPONENT IN_LIST _EXPORT_COMPONENTS)
+				set("${PACKAGE_NAME}_${_COMPONENT}_FOUND" TRUE)
+			else()
+				# Optional component not found.
+				message(DEBUG "Project '${PROJECT_NAME}' requested optional component '${_COMPONENT}' from package '${PACKAGE_NAME}'. The package has been integrated into the depending project, but the requested component hasn't been exported.")
+				set("${PACKAGE_NAME}_${_COMPONENT}_FOUND" FALSE)
+			endif()
+		endforeach()
 	else()
 		message(STATUS "Finding external dependency '${PACKAGE_NAME}'.")
 		# Fallback to default behaviour.
