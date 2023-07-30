@@ -21,7 +21,7 @@ endif()
 # <patch>
 #   Patch version number; changes to this module that only fix issues in a backward-compatible way without introducing new features must bump this number by 1.
 #   If it's 0 then it can be omitted.
-set(_KM_CMAKE_VERSION 1)
+set(_KM_CMAKE_VERSION 1.0.1)
 set_property(GLOBAL PROPERTY KM_CMAKE_VERSION "${_KM_CMAKE_VERSION}")
 message(DEBUG "Using km-cmake version ${_KM_CMAKE_VERSION}.")
 unset(_KM_CMAKE_VERSION)
@@ -257,23 +257,26 @@ function(km_install_target TARGET)
 			COMPONENT "Development"
 	)
 
-	# PDB files are not installed by install(TARGETS), so we issue a separate command for that.
-	get_property(
-		_TYPE
-		TARGET "${TARGET}"
-		PROPERTY TYPE
-	)
-	set(_TYPES_WITH_PDB EXECUTABLE SHARED_LIBRARY MODULE_LIBRARY)
-	if(_TYPE IN_LIST _TYPES_WITH_PDB)
-		install(
-			FILES "$<TARGET_PDB_FILE:${TARGET}>"
-			DESTINATION "${CMAKE_INSTALL_BINDIR}"
-			COMPONENT "Runtime"
-			OPTIONAL
+	# Until there's a better way to detect if PDBs are supported by the generator/toolchain, we keep this bit MSVC-specific.
+	if (MSVC)
+		# PDB files are not installed by install(TARGETS), so we issue a separate command for that.
+		get_property(
+			_TYPE
+			TARGET "${TARGET}"
+			PROPERTY TYPE
 		)
+		set(_TYPES_WITH_PDB EXECUTABLE SHARED_LIBRARY MODULE_LIBRARY)
+		if(_TYPE IN_LIST _TYPES_WITH_PDB)
+			install(
+				FILES "$<TARGET_PDB_FILE:${TARGET}>"
+				DESTINATION "${CMAKE_INSTALL_BINDIR}"
+				COMPONENT "Runtime"
+				OPTIONAL
+			)
+		endif()
+		unset(_TYPES_WITH_PDB)
+		unset(_TYPE)
 	endif()
-	unset(_TYPES_WITH_PDB)
-	unset(_TYPE)
 
 	if(PARAM_EXPORT_NAME)
 		# Generate an alias target for the export name.
