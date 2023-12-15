@@ -2,7 +2,12 @@
 @PACKAGE_INIT@
 
 # Include the core targets.
-include("@PROJECT_NAME@-core.config")
+include("@KM_PACKAGE_NAME@-core.config")
+# Include the core scripts.
+file(GLOB _SCRIPTS "@KM_PACKAGE_SCRIPTS_DIR@/core/*")
+foreach(_SCRIPT "${_SCRIPTS}")
+	include("${_SCRIPT}")
+endforeach()
 
 # No components should have been requested.
-check_required_components(@PROJECT_NAME@)
+check_required_components(@KM_PACKAGE_NAME@)
