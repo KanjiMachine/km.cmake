@@ -21,7 +21,7 @@ endif()
 # <patch>
 #   Patch version number; changes to this module that only fix issues in a backward-compatible way without introducing new features must bump this number by 1.
 #   If it's 0 then it can be omitted.
-set(_KM_CMAKE_VERSION 1.1)
+set(_KM_CMAKE_VERSION 1.2)
 set_property(GLOBAL PROPERTY KM_CMAKE_VERSION "${_KM_CMAKE_VERSION}")
 message(DEBUG "Using km-cmake version ${_KM_CMAKE_VERSION}.")
 unset(_KM_CMAKE_VERSION)
@@ -603,3 +603,49 @@ function(km_deploy_qt5_for_target TARGET)
 		endif()
 	endif()
 endfunction()
+
+# Inform CMake that the source files are encoded by default in UTF-8.
+# This is a macro.
+#
+# Full synopsis: km_sources_use_utf8_by_default(<language>...)
+#
+# <language>
+#   The language that this setting is applied to. Any language supported by the project() command can be supplied here. More than one language can be specified.
+#
+macro(km_sources_use_utf8_by_default)
+	if("x${ARGV}x" STREQUAL "xx")
+		message(FATAL_ERROR "km_sources_use_utf8_by_default(): No language specified.")
+	endif()
+
+	foreach(_LANGUAGE "${ARGV}")
+		add_compile_options(
+			"$<$<COMPILE_LANG_AND_ID:${_LANGUAGE},MSVC>:/source-charset:utf-8>"
+			"$<$<COMPILE_LANG_AND_ID:${_LANGUAGE},Clang,GNU>:-finput-charset=utf-8>"
+		)
+	endforeach()
+
+	message(STATUS "Sources in directory '${CMAKE_CURRENT_SOURCE_DIR}' and below are by default encoded in UTF-8. This applies to the following languages: ${ARGV}.")
+endmacro()
+
+# Request the compiler to encode narrow string literals in UTF-8.
+# This is a macro.
+#
+# Full synopsis: km_narrow_literals_use_utf8(<language>...)
+#
+# <language>
+#   The language that this setting is applied to. Any language supported by the project() command can be supplied here. More than one language can be specified.
+#
+macro(km_narrow_literals_use_utf8)
+	if("x${ARGV}x" STREQUAL "xx")
+		message(FATAL_ERROR "km_narrow_literals_use_utf8(): No language specified.")
+	endif()
+
+	foreach(_LANGUAGE "${ARGV}")
+		add_compile_options(
+			"$<$<COMPILE_LANG_AND_ID:${_LANGUAGE},MSVC>:/execution-charset:utf-8>"
+			"$<$<COMPILE_LANG_AND_ID:${_LANGUAGE},Clang,GNU>:-fexec-charset=utf-8>"
+		)
+	endforeach()
+
+	message(STATUS "Targets in directory '${CMAKE_CURRENT_SOURCE_DIR}' and below will use UTF-8 for narrow literals. This applies to the following languages: ${ARGV}.")
+endmacro()
