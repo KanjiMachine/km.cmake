@@ -21,7 +21,7 @@ endif()
 # <patch>
 #   Patch version number; changes to this module that only fix issues in a backward-compatible way without introducing new features must bump this number by 1.
 #   If it's 0 then it can be omitted.
-set(_KM_CMAKE_VERSION 1.2)
+set(_KM_CMAKE_VERSION 1.3)
 set_property(GLOBAL PROPERTY KM_CMAKE_VERSION "${_KM_CMAKE_VERSION}")
 message(DEBUG "Using km-cmake version ${_KM_CMAKE_VERSION}.")
 unset(_KM_CMAKE_VERSION)
@@ -649,3 +649,110 @@ macro(km_narrow_literals_use_utf8)
 
 	message(STATUS "Targets in directory '${CMAKE_CURRENT_SOURCE_DIR}' and below will use UTF-8 for narrow literals. This applies to the following languages: ${ARGV}.")
 endmacro()
+
+function(_km_normalize_module_option_value VALUE OUTPUT_VAR EXECUTABLE)
+	string(TOUPPER "${VALUE}" _VALUE)
+	set(_IGNORE_VALUES "EXCLUDE" "OFF" "FALSE")
+	if(EXECUTABLE)
+		set(_INCLUDE_VALUES "INCLUDE" "ON" "TRUE")
+	else()
+		set(_INCLUDE_VALUES "AUTO" "INCLUDE" "ON" "TRUE")
+	endif()
+	if("${_VALUE}" IN_LIST _IGNORE_VALUES)
+		set("${OUTPUT_VAR}" "EXCLUDE" PARENT_SCOPE)
+	elseif("${_VALUE}" IN_LIST _INCLUDE_VALUES)
+		set("${OUTPUT_VAR}" "INCLUDE" PARENT_SCOPE)
+	elseif(NOT EXECUTABLE AND "${_VALUE}" STREQUAL "SHARED")
+		set("${OUTPUT_VAR}" "SHARED" PARENT_SCOPE)
+	elseif(NOT EXECUTABLE AND "${_VALUE}" STREQUAL "STATIC")
+		set("${OUTPUT_VAR}" "STATIC" PARENT_SCOPE)
+	else()
+		message(FATAL_ERROR "km_module_option(): Invalid module option value '${VALUE}'.")
+	endif()
+endfunction()
+
+# Declare a CMake cache option that governs the inclusion of a module within the build process.
+# Use this function if you wamt to make part of your project an optional module.
+# This command defines and validates the CMake cache variable; the actual build setup for the module is up to the caller.
+#
+# Full synopsis: km_module_option(<name> <default-value> [EXECUTABLE] [DESCRIPTION <description>] [OUTPUT_VAR <output-var-name>])
+#
+# <name>
+#   Name of the option. A CMake cache entry with this exact name will be created.
+#
+# <default-value>
+#   The default value of the option. It must be one of the following:
+#    EXCLUDE, OFF, FALSE
+#      The module is excluded from the build.
+#    AUTO, INCLUDE, ON, TRUE
+#      The module is included in the build.
+#      BUILD_SHARED_LIBS should be honoured when building the module.
+#      If EXECUTABLE is SET, then AUTO is not a valid value, but INCLUDE, ON and TRUE are valid.
+#    SHARED
+#      The module is included in the build.
+#      The module should be built as shared library regardless of the value of BUILD_SHARED_LIBS.
+#      This option is not included if EXECUTABLE is set.
+#    STATIC
+#      The module is included in the build.
+#      The module should be built as static library regardless of the value BUILD_SHARED_LIBS.
+#      This option is not included if EXECUTABLE is set.
+#
+# EXECUTABLE
+#   If present, then option values that are not meaningful for executables will be omitted and not considered valid.
+#
+# DESCRIPTION <description>
+#   Optional description for the cache variable.
+#
+# OUTPUT_VAR <output-var-name>
+#   If present, then the following variables will be set in the caller's scope:
+#     <output-var-name>_ENABLED
+#       BOOL variable set to ON if the module is enabled by the cache option (either AUTO, INCLUDE, ON, TRUE, SHARED or STATIC).
+#     <output-var-name>_LIBRARY_TYPE
+#       The library type that should be chosen when building the module.
+#       This variable is set only if the module is enabled by the cache option and EXECUTABLE is absent.
+#       It's set to STATIC if the cache option is STATIC.
+#       It's set to SHARED if the cache option is SHARED.
+#       It's set to an empty string in any other case.
+#
+function(km_module_option NAME DEFAULT_VALUE)
+	set(OPTIONS EXECUTABLE)
+	set(ONE_VALUE_ARGS DESCRIPTION OUTPUT_VAR)
+	set(MULTI_VALUE_ARG)
+	cmake_parse_arguments(PARAM "${OPTIONS}" "${ONE_VALUE_ARGS}" "${MULTI_VALUE_ARGS}" ${ARGN})
+	if(PARAM_UNPARSED_ARGUMENTS OR PARAM_KEYWORDS_MISSING_VALUES)
+		message(FATAL_ERROR "km_module_option(): Invalid arguments.")
+	endif()
+	_km_normalize_module_option_value("${DEFAULT_VALUE}" _DEFAULT_VALUE "${PARAM_EXECUTABLE}")
+	set("${NAME}" "${_DEFAULT_VALUE}" CACHE STRING "${PARAM_DESCRIPTION}")
+	if(PARAM_EXECUTABLE)
+		set(_STRINGS "EXCLUDE" "INCLUDE")
+	else()
+		set(_STRINGS "EXCLUDE" "AUTO" "SHARED" "STATIC")
+	endif()
+	set_property(
+		CACHE "${NAME}"
+		PROPERTY STRINGS ${_STRINGS}
+	)
+	_km_normalize_module_option_value("$CACHE{${NAME}}" _VALUE "${PARAM_EXECUTABLE}")
+	if(DEFINED PARAM_OUTPUT_VAR)
+		unset("${PARAM_OUTPUT_VAR}_LIBRARY_TYPE" PARENT_SCOPE)
+		if("${_VALUE}" STREQUAL "EXCLUDE")
+			set("${PARAM_OUTPUT_VAR}_ENABLED" OFF PARENT_SCOPE)
+		elseif("${_VALUE}" STREQUAL "INCLUDE")
+			set("${PARAM_OUTPUT_VAR}_ENABLED" ON PARENT_SCOPE)
+			if(NOT PARAM_EXECUTABLE)
+				set("${PARAM_OUTPUT_VAR}_LIBRARY_TYPE" "" PARENT_SCOPE)
+			endif()
+		elseif("${_VALUE}" STREQUAL "SHARED")
+			set("${PARAM_OUTPUT_VAR}_ENABLED" ON PARENT_SCOPE)
+			if(NOT PARAM_EXECUTABLE)
+				set("${PARAM_OUTPUT_VAR}_LIBRARY_TYPE" "SHARED" PARENT_SCOPE)
+			endif()
+		elseif("${_VALUE}" STREQUAL "STATIC")
+			set("${PARAM_OUTPUT_VAR}_ENABLED" ON PARENT_SCOPE)
+			if(NOT PARAM_EXECUTABLE)
+				set("${PARAM_OUTPUT_VAR}_LIBRARY_TYPE" "STATIC" PARENT_SCOPE)
+			endif()
+		endif()
+	endif()
+endfunction()
