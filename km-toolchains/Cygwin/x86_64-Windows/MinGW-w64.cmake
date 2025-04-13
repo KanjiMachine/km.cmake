@@ -7,17 +7,17 @@
 # System name.
 set(CMAKE_SYSTEM_NAME "Windows")
 
-set(TOOLCHAIN_TARGET "x86_64-w64-mingw32")
+set(_TOOLCHAIN_TARGET "x86_64-w64-mingw32")
 
 # Compilers paths.
-set(CMAKE_C_COMPILER   "/usr/bin/${TOOLCHAIN_TARGET}-gcc")
-set(CMAKE_CXX_COMPILER "/usr/bin/${TOOLCHAIN_TARGET}-g++")
-set(CMAKE_RC_COMPILER  "/usr/bin/${TOOLCHAIN_TARGET}-windres")
-set(CMAKE_ASM_COMPILER "/usr/bin/${TOOLCHAIN_TARGET}-as")
-set(CMAKE_AR           "/usr/bin/${TOOLCHAIN_TARGET}-ar")
+set(CMAKE_C_COMPILER   "/usr/bin/${_TOOLCHAIN_TARGET}-gcc")
+set(CMAKE_CXX_COMPILER "/usr/bin/${_TOOLCHAIN_TARGET}-g++")
+set(CMAKE_RC_COMPILER  "/usr/bin/${_TOOLCHAIN_TARGET}-windres")
+set(CMAKE_ASM_COMPILER "/usr/bin/${_TOOLCHAIN_TARGET}-as")
+set(CMAKE_AR           "/usr/bin/${_TOOLCHAIN_TARGET}-ar")
 
 # Sysroot.
-set(CMAKE_SYSROOT "/usr/${TOOLCHAIN_TARGET}/sys-root")
+set(CMAKE_SYSROOT "/usr/${_TOOLCHAIN_TARGET}/sys-root")
 # Root path for find_*() commands.
 set(CMAKE_FIND_ROOT_PATH "${CMAKE_SYSROOT}/mingw")
 # Look for target, then host executables.
@@ -35,4 +35,4 @@ set(CMAKE_FIND_LIBRARY_SUFFIXES ".a" ".dll.a")
 # When not cross-compiling, CMake can actually run the generated executables (e.g. intermediate tools, unit tests etc.).
 set(CMAKE_CROSSCOMPILING FALSE)
 
-unset(TOOLCHAIN_TARGET)
+unset(_TOOLCHAIN_TARGET)

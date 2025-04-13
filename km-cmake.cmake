@@ -21,7 +21,7 @@ endif()
 # <patch>
 #   Patch version number; changes to this module that only fix issues in a backward-compatible way without introducing new features must bump this number by 1.
 #   If it's 0 then it can be omitted.
-set(_KM_CMAKE_VERSION 1.3)
+set(_KM_CMAKE_VERSION 1.4)
 set_property(GLOBAL PROPERTY KM_CMAKE_VERSION "${_KM_CMAKE_VERSION}")
 message(DEBUG "Using km-cmake version ${_KM_CMAKE_VERSION}.")
 unset(_KM_CMAKE_VERSION)
@@ -30,14 +30,25 @@ unset(_KM_CMAKE_VERSION)
 message(DEBUG "Target system is '${CMAKE_SYSTEM_NAME}'.")
 
 # Declare a custom target that collects all the CMake scripts provided by this repo.
-add_custom_target(km_cmake)
+set(
+	KM_CMAKE_TARGET_EXCLUDE_FROM_ALL
+	OFF
+	CACHE BOOL
+	"Do not add the custom target 'km_cmake' to the default build target.\nIf ON and this target is not part of the dependency chain for the project, then it might not appear in the IDE."
+)
+mark_as_advanced(KM_CMAKE_TARGET_EXCLUDE_FROM_ALL)
+if(KM_CMAKE_TARGET_EXCLUDE_FROM_ALL)
+	add_custom_target(km_cmake)
+else()
+	add_custom_target(km_cmake ALL)
+endif()
 set_target_properties(
 	km_cmake PROPERTIES
 	PROJECT_LABEL "CMake scripts"
 	FOLDER "km"
 )
 set(
-	KM_CMAKE_SOURCES
+	_KM_CMAKE_SOURCES
 	"km-cmake.cmake"
 	"km-dependency-provider.cmake"
 	"km-package-config-components-only.cmake"
@@ -46,20 +57,21 @@ set(
 )
 # Toolchain files are listed in its own directory.
 include("${CMAKE_CURRENT_LIST_DIR}/km-toolchains/list.cmake")
-list(TRANSFORM KM_CMAKE_SOURCES PREPEND "${CMAKE_CURRENT_LIST_DIR}/")
+list(TRANSFORM _KM_CMAKE_SOURCES PREPEND "${CMAKE_CURRENT_LIST_DIR}/")
 target_sources(
 	km_cmake
 	PRIVATE
-	${KM_CMAKE_SOURCES}
+	${_KM_CMAKE_SOURCES}
+	"${CMAKE_CURRENT_LIST_DIR}/README.md"
 )
 
 # Create IDE filters for source files, based on their path.
 source_group(
 	TREE "${CMAKE_CURRENT_LIST_DIR}"
-	PREFIX "CMake"
-	FILES ${KM_CMAKE_SOURCES}
+	PREFIX "CMake files"
+	FILES ${_KM_CMAKE_SOURCES}
 )
-unset(KM_CMAKE_SOURCES)
+unset(_KM_CMAKE_SOURCES)
 
 # Sensible defaults for the CMAKE_INSTALL_* variables used in the install() command.
 include(GNUInstallDirs)
@@ -85,7 +97,7 @@ set(SYSTEMS_SUPPORTING_INSTALL_RUNTIME_DEPENDENCIES "Windows" "Darwin" "Linux")
 if(NOT CMAKE_CROSSCOMPILING AND CMAKE_HOST_SYSTEM_NAME IN_LIST SYSTEMS_SUPPORTING_INSTALL_RUNTIME_DEPENDENCIES)
 	option(
 		OPTION_INSTALL_DEPENDENCIES
-		"Install dependencies together with the built targets. This is useful when deploying targets into environments where it's common practice to provide all of them in a single place (e.g. Windows or any other OS without a default package manager)."
+		"Install dependencies together with the built targets.\nUseful when deploying targets into environments where it's common practice to provide all of them in a single place (e.g. Windows or any other OS without a default package manager)."
 		OFF
 	)
 else()
@@ -94,39 +106,36 @@ else()
 		OPTION_INSTALL_DEPENDENCIES
 		OFF
 		CACHE INTERNAL
-		"Install dependencies together with the built targets. This is useful when deploying targets into environments where it's common practice to provide all of them in a single place (e.g. Windows or any other OS without a default package manager)."
+		"[Forced OFF due to platform and/or configuration not supporting it]\nInstall dependencies together with the built targets.\nThis is useful when deploying targets into environments where it's common practice to provide all of them in a single place (e.g. Windows or any other OS without a default package manager)."
 		FORCE # Needed, otherwise the value is not overridden if it was declared as non-internal before (e.g. if provided from the command line).
 	)
 endif()
 
-# Check that the version of km-cmake is compatible with the requirements of the including list file.
-# Any successful inclusion of km-cmake must define this function; if you want a more meaningful error message then you can test the correct inclusion of the module like this:
-#
-#   include(km-cmake OPTIONAL)
-#   if(NOT COMMAND km_cmake_check_version)
-#     message(FATAL_ERROR "Failed to include km-cmake.")
-#   endif()
-#   km_cmake_check_version(<your-desired-version>)
-#
+# Use this function to express the version of 'km-cmake' that your project intends to use.
+# This should be done as soon as the module has been included, as it's one of the few functions guaranteed to be always defined regardless of the available version.
 # Full synopsis: km_cmake_check_version(<version>)
-#
 # <version>
 #   The version that the including list file requires. If the version of this km-cmake module is not compatible, then a fatal error occurs.
-#
 function(km_cmake_check_version VERSION)
 	get_property(_KM_CMAKE_VERSION GLOBAL PROPERTY KM_CMAKE_VERSION)
 	if(_KM_CMAKE_VERSION VERSION_LESS VERSION)
-		message(FATAL_ERROR "The list file requires km-cmake version ${VERSION}, but the included module is version ${_KM_CMAKE_VERSION} which is older than the requested one. Please either use an older version of km-cmake or upgrade your list file to use the more recent version.")
+		message(FATAL_ERROR "The list file '${CMAKE_CURRENT_LIST_FILE}' requires 'km-cmake' version ${VERSION}, but the available version is ${_KM_CMAKE_VERSION} which is older. Please update 'km-cmake' to a more recent version.")
 	endif()
 	# Major version must match, as it breaks backward compatibility.
 	string(REGEX MATCH "^[^.]+" _KM_CMAKE_VERSION_MAJOR "${_KM_CMAKE_VERSION}")
 	string(REGEX MATCH "^[^.]+" _VERSION_MAJOR "${VERSION}")
 	if(NOT _KM_CMAKE_VERSION_MAJOR EQUAL _VERSION_MAJOR)
-		message(FATAL_ERROR "The list file requires km-cmake version ${VERSION}, but the included module is version ${_KM_CMAKE_VERSION} which is not compatible due to different major version. Please either use an older version of km-cmake or upgrade your list file to use the more recent version.")
+		message(FATAL_ERROR "The list file '${CMAKE_CURRENT_LIST_FILE}' requires 'km-cmake' version ${VERSION}, but the available version is ${_KM_CMAKE_VERSION} which is not compatible due to different major version. Please upgrade the list file to the current 'km-cmake' version or use an older version of 'km-cmake'.")
 	endif()
 endfunction()
 
-# Handy function that defines the API macro for a library target according to the library type and target system.
+# Function that provides a convenient way to define the API macro for a library target.
+# The function generates a proper C++ API macro according to target platform and configuration (e.g. Windows/Linux/Cygwin, shared/static library etc.).
+# Full synopsis: km_define_api_macro(<target> <macro-name>)
+# <target>
+#   The CMake target for which the API macro will be defined.
+# <macro-name>
+#   The API macro name.
 function(km_define_api_macro TARGET MACRO_NAME)
 	get_target_property(LIBRARY_TYPE "${TARGET}" TYPE)
 	message(DEBUG "Target '${TARGET}' is of type '${LIBRARY_TYPE}'.")
@@ -148,25 +157,23 @@ function(km_define_api_macro TARGET MACRO_NAME)
 	message(STATUS "API macro '${MACRO_NAME}' configured for target '${TARGET}' as ${EXPORT_TYPE}.")
 endfunction()
 
-# Install and optionally export a target either as a core target (always imported) or as part of a specific package component.
-#
-# This function is a wrapper around the install(TARGETS) command that takes care of installing and eventually exporting the target using some predefined rules, as well as installing its run-time dependencies (if enabled and supported by the platform).
-#
+# Augmented version of the CMake command 'install(TARGETS)'.
+# Other than calling the aforementioned command, it takes care of the following:
+# - Generate export information for the target. It makes it possible to use the export name for target dependencies, regardless of whether the target is actually built as part of the project or not.
+# - Allows to specify the 'find_package()' component that the target belongs to. If no component is specified, then the target will belong to the "core" and will be always available after any successful 'find_package()' call.
+# - Install run-time dependencies according to OPTION_INSTALL_DEPENDENCIES.
+# The PDB files are installed only when using the MSVC compiler.
 # Full synopsis: km_install_target(<target> [EXPORT_NAME <export-name> [COMPONENT <component-name>]])
-#
 # <target>
 #   The target to generate install rules for.
-#
 # EXPORT_NAME <export-name>
 #   If this optional argument is specified, then the target will be also exported, and <export-name> will be the name of the generated imported target.
 #   The target's EXPORT_NAME property will be set to this value.
 #   An alias target named <export-name> will be defined; it allows depending targets to reference the installed target through its export name, regardless of whether it was built or imported.
 #   Note: km_install_target() is not sufficient alone in order to import the installed target from external projects; calling km_generate_package_config() in the project's list file is required in order to generate and install the config files.
-#
 # COMPONENT <component-name>
 #   If this optional argument is specified together with EXPORT_NAME, then the target will be exported as part of the component <component-name> instead of being a core target.
 #   In order for external projects to use this target, they must specify the component in the find_package() call for this project; on the other side, core targets are always available when the package is included via find_package().
-#
 function(km_install_target TARGET)
 
 	set(OPTIONS)
@@ -314,24 +321,21 @@ function(km_install_target TARGET)
 
 endfunction()
 
-# Install a custom script file to be included automatically when the package is found by find_package().
-# This is useful to e.g. export CMake functions from a package.
-# The provided script file is processed through 'configure_file()' with @ONLY, then an install rule for the generated file is generated.
-# The generated script file is automatically included by this function, making its content available to the caller.
+# Install a custom script file as part of the current project's package.
+# The CMake script will be automatically included when package is found by 'find_package()'.
+# The script will be automatically included for the current project.
+# The argument file is processed through 'configure_file()' with @ONLY, and the generated file will be placed in the build tree.
+# An install rule for the generated file is produced.
 # When writing a script file that will be installed through this command, please note the following:
 # - The script file can use @VAR@ syntax to substitute variables at configure time (useful to embed constants generated by the configure process).
 # - Avoid referring to other files through paths built by appending to CMAKE_CURRENT_LIST_DIR, since the script file is NOT executed from its original location.
 # - Non-cache variables won't be visible outside the script itself, since it's included inside a function scope; avoid PARENT_SCOPE as well, since it might be unreliable.
-#
 # Full synopsis: km_install_cmake_script(<script-file> [COMPONENT <component-name>])
-#
 # <script-file>
 #   Path to the CMake script file to configure and install.
-#
 # COMPONENT <component-name>
 #   If this optional argument is specified, then the script file will be exported as part of the component <component-name> (it's not part of the package core).
 #   In order for external projects to access the content of this script, they must specify the component in the find_package() call for this project; on the other side, core scripts are always included when the package is included via find_package().
-#
 function(km_install_cmake_script SCRIPT_FILE)
 
 	set(OPTIONS)
@@ -407,25 +411,21 @@ function(km_install_cmake_script SCRIPT_FILE)
 
 endfunction()
 
-# Generate the package config files for the current project.
-#
-# It generates a package-level config file, a core config file that collects all the core targets and a config file for each component that includes all the targets exported as part of the component.
-# More files might be generated according to the documentation of install(EXPORT).
-# The generated config files will include the targets of this project that have been installed and exported (via km_install_target()) BEFORE this function is called.
-# Each generated config file comes in 2 flavors: install-tree and build-tree.
-# Install-tree config files are used to import the project package from the install tree. Rules for installing those files in the correct destination will be generated.
-# Build-tree config are similar to install-tree config files, but they specifically for the current build tree. Those files are generated inside an "export" subdirectory under the root binary tree and won't be installed.
-#
-# By default, the package name will be the same as the project's name; it's possible to customize the name of the generated package with the following CMake variables (either normal or cache variables):
-#
-#   KM_PACKAGE_CONFIG_SUFFIX
-#     If defined (may be empty), then append the specified suffix to the project name and use that as package name. The suffix is applied to every project.
-#
-#   KM_PACKAGE_CONFIG_SUFFIX_<project>
-#     Same as KM_PACKAGE_CONFIG_SUFFIX, but the suffix is applied only to the project named <project>. This variable takes precedence over KM_PACKAGE_CONFIG_SUFFIX.
-#
+# Generate package config files for the current project.
+# It's an augmented version of `install(EXPORT)`. The following additional files are generated:
+# - The package-level config file.
+# - The core config file that collects all the "core" targets (the targets that don't belong to any component).
+# - Per-component config files, one for each component defined by the previous `km_install_target()` calls and that includes all the targets exported as part of that component.
+# Call this function at the very end of the project `CMakeLists.txt` file, because only the targets that have been processed via `km_install_target()` BEFORE this function is called will be properly handled.
+# It's possible to customize the package name with the CMake variable 'KM_PACKAGE_CONFIG_SUFFIX', or on a per-project basis with the CMake variable 'KM_PACKAGE_CONFIG_SUFFIX_<project>', where <project> is the project name supplied to the 'project()' call.
+# KM_PACKAGE_CONFIG_SUFFIX
+#   Suffix appended to a project's name to determine its name as exported package. The suffix is applied to every project.
+# KM_PACKAGE_CONFIG_SUFFIX_<project>
+#   Same as KM_PACKAGE_CONFIG_SUFFIX, but the suffix is applied only to the project named <project>. This variable takes precedence over KM_PACKAGE_CONFIG_SUFFIX.
+# The generated config files comes in 2 flavors: install-tree and build-tree.
+# - Install-tree config files are used to import the project package from the install tree. Rules for installing those files in the correct destination will be generated.
+# - Build-tree config are similar to install-tree config files, but they specifically for the current build tree. Those files are generated inside an "export" subdirectory under the root binary tree and won't be installed.
 # Full synopsis: km_generate_package_config()
-#
 function(km_generate_package_config)
 
 	# Determine the package name.
@@ -521,14 +521,16 @@ function(km_generate_package_config)
 
 endfunction()
 
-# This function helps deploying Qt libraries used by TARGET. This function is specifically for Qt 5.
-# Deployment of Qt libraries is more complex than the dependency-based approach used by
-# km_install_target(), as Qt requires plugins which cannot be found that way since they are
-# loaded at runtime by the Qt framework.
-# This function adds a custom post-build step to TARGET to deploy the libraries in the target's
-# runtime directory, and an install step that does a similar thing, but deploys them into the
-# installation directory. It makes use of utilities provided by Qt (windeployqt on Windows).
-# This function currently supports only Windows targets, and it does nothing on other platforms.
+# This function helps deploying Qt libraries used by a target.
+# 'km_install_target()' is not sufficient for targets that use the Qt framework, as it doesn't handle Qt plugins.
+# A custom post-build step is added to the target to deploy the Qt dependencies in the target's build tree.
+# It also adds an install step that does a similar thing in the installation tree.
+# This function employs tools from the Qt framework (e.g. 'windeployqt' on Windows).
+# Windows is currently the only supported target platform; nothing happens on other platforms.
+# This function is specifically for Qt5. Currently, there's no equivalent version for Qt6.
+# Full synopsis: km_deploy_qt5_for_target(<target>)
+# <target>
+#   The target for which Qt5 dependencies will be deployed.
 function(km_deploy_qt5_for_target TARGET)
 	# All the utilities are in the same path as qmake; we get that path through the Qt5::qmake import
 	# target.
@@ -605,13 +607,12 @@ function(km_deploy_qt5_for_target TARGET)
 endfunction()
 
 # Inform CMake that the source files are encoded by default in UTF-8.
-# This is a macro.
-#
+# This is a macro, not a function.
 # Full synopsis: km_sources_use_utf8_by_default(<language>...)
-#
 # <language>
-#   The language that this setting is applied to. Any language supported by the project() command can be supplied here. More than one language can be specified.
-#
+#   The language that this setting is applied to.
+#   Any language supported by the 'project()' command can be supplied here.
+#   More than one language can be specified.
 macro(km_sources_use_utf8_by_default)
 	if("x${ARGV}x" STREQUAL "xx")
 		message(FATAL_ERROR "km_sources_use_utf8_by_default(): No language specified.")
@@ -628,13 +629,12 @@ macro(km_sources_use_utf8_by_default)
 endmacro()
 
 # Request the compiler to encode narrow string literals in UTF-8.
-# This is a macro.
-#
+# This is a macro, not a function.
 # Full synopsis: km_narrow_literals_use_utf8(<language>...)
-#
 # <language>
-#   The language that this setting is applied to. Any language supported by the project() command can be supplied here. More than one language can be specified.
-#
+#   The language that this setting is applied to.
+#   Any language supported by the 'project()' command can be supplied here.
+#   More than one language can be specified.
 macro(km_narrow_literals_use_utf8)
 	if("x${ARGV}x" STREQUAL "xx")
 		message(FATAL_ERROR "km_narrow_literals_use_utf8(): No language specified.")
@@ -672,37 +672,31 @@ function(_km_normalize_module_option_value VALUE OUTPUT_VAR EXECUTABLE)
 endfunction()
 
 # Declare a CMake cache option that governs the inclusion of a module within the build process.
-# Use this function if you wamt to make part of your project an optional module.
-# This command defines and validates the CMake cache variable; the actual build setup for the module is up to the caller.
-#
+# Use this function if you want to make part of your project an optional module.
+# How the module is actually defined and included is up to the project; the cache variable should be used as discriminant in the process.
 # Full synopsis: km_module_option(<name> <default-value> [EXECUTABLE] [DESCRIPTION <description>] [OUTPUT_VAR <output-var-name>])
-#
 # <name>
 #   Name of the option. A CMake cache entry with this exact name will be created.
-#
 # <default-value>
 #   The default value of the option. It must be one of the following:
-#    EXCLUDE, OFF, FALSE
-#      The module is excluded from the build.
-#    AUTO, INCLUDE, ON, TRUE
-#      The module is included in the build.
-#      BUILD_SHARED_LIBS should be honoured when building the module.
-#      If EXECUTABLE is SET, then AUTO is not a valid value, but INCLUDE, ON and TRUE are valid.
-#    SHARED
-#      The module is included in the build.
-#      The module should be built as shared library regardless of the value of BUILD_SHARED_LIBS.
-#      This option is not included if EXECUTABLE is set.
-#    STATIC
-#      The module is included in the build.
-#      The module should be built as static library regardless of the value BUILD_SHARED_LIBS.
-#      This option is not included if EXECUTABLE is set.
-#
+#     EXCLUDE, OFF, FALSE
+#       The module is excluded from the build.
+#     AUTO, INCLUDE, ON, TRUE
+#       The module is included in the build.
+#       BUILD_SHARED_LIBS should be honoured when building the module.
+#       If EXECUTABLE is SET, then AUTO is not a valid value, but INCLUDE, ON and TRUE are valid.
+#     SHARED
+#       The module is included in the build.
+#       The module should be built as shared library regardless of the value of BUILD_SHARED_LIBS.
+#       This option is not included if EXECUTABLE is set.
+#     STATIC
+#       The module is included in the build.
+#       The module should be built as static library regardless of the value BUILD_SHARED_LIBS.
+#       This option is not included if EXECUTABLE is set.
 # EXECUTABLE
 #   If present, then option values that are not meaningful for executables will be omitted and not considered valid.
-#
 # DESCRIPTION <description>
 #   Optional description for the cache variable.
-#
 # OUTPUT_VAR <output-var-name>
 #   If present, then the following variables will be set in the caller's scope:
 #     <output-var-name>_ENABLED
@@ -713,7 +707,6 @@ endfunction()
 #       It's set to STATIC if the cache option is STATIC.
 #       It's set to SHARED if the cache option is SHARED.
 #       It's set to an empty string in any other case.
-#
 function(km_module_option NAME DEFAULT_VALUE)
 	set(OPTIONS EXECUTABLE)
 	set(ONE_VALUE_ARGS DESCRIPTION OUTPUT_VAR)

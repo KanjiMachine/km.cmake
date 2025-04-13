@@ -4,7 +4,7 @@
 # @brief  Custom dependency provider.
 #
 # This file defines and registers a dependency provider that allows to integrate specific dependencies added via find_package() into the project itself.
-# For a dependency <dep>, if the CMake variable KM_DEPENDENCY_<dep>_PATH is defined, then <dep> will be integrated in the project's build system, making its
+# For a dependency <dep>, if the CMake variable KM_DEPENDENCY_<dep>_SOURCE_PATH is defined, then <dep> will be integrated in the project's build system, making its
 # targets available to the build system; those targets are not built by default unless they are dependencies of the main project's targets.
 # To use this file, add its path to the CMake variable CMAKE_PROJECT_TOP_LEVEL_INCLUDES.
 
@@ -14,8 +14,19 @@ cmake_minimum_required(VERSION 3.24)
 # If the source files are version controlled with git, then we can check that the dependencies have the correct "version".
 find_package(Git QUIET)
 
-# Declare a dependency to a specific version of the dependent package's source.
-# Currently, the only supported value of TYPE is GIT_COMMIT.
+# Declare a project-level dependency between this project and a specific version of a specific package.
+# You can specify the package version in the following ways:
+# - Git commit: Hash of a commit in the dependent package's git repository. The package's git repository must be checked out locally and its HEAD must point to the requested commit, otherwise a dependency failure will be issued.
+# Full synopsis: km_dependency(<name> <type> <version>)
+# <name>
+#   Name of the package that this project depends on.
+# <type>
+#   How the dependency's version is expressed. The following values are supported:
+#     GIT_COMMIT
+#       Express dependency to a specific commit in the dependent package's git repository.
+#       <version> defines the hash of the git commit.
+# <version>
+#   The dependency's requested version. Its meaning depends on <type>.
 # If TYPE is GIT_COMMIT, then VERSION should contain the git commit's full hash for the dependent package; the dependency will not be loaded if the commit doesn't match.
 function(km_dependency NAME TYPE VERSION)
 	string(TOUPPER "${TYPE}" TYPE)
@@ -30,7 +41,7 @@ endfunction()
 # Check that the given commit hash matches the value written in the deps file for the given dependency.
 # The output var will be set to TRUE if matches, FALSE otherwise.
 # This is an internal function.
-function(km_check_dependency_commit_hash DEPENDENCY_NAME DEPENDENCY_COMMIT_HASH)
+function(_km_check_dependency_commit_hash DEPENDENCY_NAME DEPENDENCY_COMMIT_HASH)
 	# Process the deps file if available.
 	include("${PROJECT_SOURCE_DIR}/${PROJECT_NAME}.deps" OPTIONAL)
 
@@ -39,16 +50,16 @@ function(km_check_dependency_commit_hash DEPENDENCY_NAME DEPENDENCY_COMMIT_HASH)
 		string(TOLOWER "${DEPENDENCY_COMMIT_HASH}" COMMIT_HASH)
 		if (NOT _DEP_${DEPENDENCY_NAME}_GIT_COMMIT STREQUAL "${COMMIT_HASH}")
 			# Commit hash mismatch.
-			message(FATAL_ERROR "km_check_dependency_commit_hash(): Commit ${_DEP_${DEPENDENCY_NAME}_GIT_COMMIT} is required for dependency '${DEPENDENCY_NAME}', but HEAD points to ${COMMIT_HASH}. Please check out the correct commit in the dependency's workspace, then re-run CMake.'")
+			message(FATAL_ERROR "_km_check_dependency_commit_hash(): Commit ${_DEP_${DEPENDENCY_NAME}_GIT_COMMIT} is required for dependency '${DEPENDENCY_NAME}', but HEAD points to ${COMMIT_HASH}. Please check out the correct commit in the dependency's workspace, then re-run CMake.'")
 		endif()
 	endif()
 endfunction()
 
 # Custom dependency provider.
-macro(km_provide_dependency METHOD PACKAGE_NAME)
+macro(_km_provide_dependency METHOD PACKAGE_NAME)
 	# Only FIND_PACKAGE is supported.
 	if(NOT "${METHOD}" STREQUAL "FIND_PACKAGE")
-		message(FATAL_ERROR "km_provide_dependency() has been invoked with a method (${METHOD}) that is not FIND_PACKAGE. This is not supported.")
+		message(FATAL_ERROR "_km_provide_dependency() has been invoked with a method (${METHOD}) that is not FIND_PACKAGE. This is not supported.")
 	endif()
 
 	if(KM_DEPENDENCY_${PACKAGE_NAME}_SOURCE_PATH)
@@ -81,12 +92,12 @@ macro(km_provide_dependency METHOD PACKAGE_NAME)
 				)
 				if("${HEAD_COMMIT}" STREQUAL "")
 					# Failed to get HEAD commit.
-					message(FATAL_ERROR "km_provide_dependency(): Failed to get HEAD commit for git workspace '${KM_DEPENDENCY_${PACKAGE_NAME}_SOURCE_PATH}'.")
+					message(FATAL_ERROR "_km_provide_dependency(): Failed to get HEAD commit for git workspace '${KM_DEPENDENCY_${PACKAGE_NAME}_SOURCE_PATH}'.")
 				endif()
 				message(STATUS "HEAD of workspace for dependency '${PACKAGE_NAME}' points to commit ${HEAD_COMMIT}.")
 
 				# Check that the commit hash matches.
-				km_check_dependency_commit_hash("${PACKAGE_NAME}" "${HEAD_COMMIT}")
+				_km_check_dependency_commit_hash("${PACKAGE_NAME}" "${HEAD_COMMIT}")
 			endif()
 		endif()
 
@@ -150,6 +161,6 @@ endmacro()
 
 # Register the dependency provider.
 cmake_language(
-	SET_DEPENDENCY_PROVIDER km_provide_dependency
+	SET_DEPENDENCY_PROVIDER _km_provide_dependency
 	SUPPORTED_METHODS FIND_PACKAGE
 )
